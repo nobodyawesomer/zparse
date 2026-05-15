@@ -1,0 +1,6 @@
+# IDE
+.zed/
+
+# Build
+.zig-cache/
+zig-out/
