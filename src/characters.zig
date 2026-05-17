@@ -25,7 +25,7 @@ pub fn Chars(comptime fmt: []const u8) type {
 pub const IntOptions = struct {
     base: usize = 10,
     digits: []const u8 = "0123456789",
-    min_width: ?usize = null,
+    min_width: ?usize = 1,
     max_width: ?usize = null,
 
     pub const default: IntOptions = .{};
@@ -39,20 +39,23 @@ pub const IntOptions = struct {
     };
 
     pub fn width(comptime N: usize) IntOptions {
-        return .default
+        return IntOptions.default
             .set(.min_width, N)
             .set(.max_width, N);
     }
 
     pub fn hexWidth(comptime N: usize) IntOptions {
-        return .hex
+        return IntOptions.hex
             .set(.min_width, N)
             .set(.max_width, N);
     }
 
     fn set(comptime self: IntOptions, opt: @EnumLiteral(), val: anytype) IntOptions {
-        comptime @field(self, @tagName(opt)) = val;
-        return self;
+        comptime {
+            var out = self;
+            @field(out, @tagName(opt)) = val;
+            return out;
+        }
     }
 };
 
@@ -65,11 +68,32 @@ pub fn Int(comptime I: type, comptime options: IntOptions) type {
 
     comptime assert(options.digits.len == options.base);
     return struct {
+        pub const Result = I;
         pub fn parse(p: *Parser) Parser.Error!I {
-            // TODO implement atoi/strtol
-            // while (p.expect())
-            _ = p;
-            @panic("unimplemented!");
+            var out: I = 0;
+            var width: usize = 0; // num digits parsed
+            comptime if (options.max_width) |max_width|
+                assert(std.math.maxInt(I) <= std.math.pow(usize, options.base, max_width));
+            while (p.captureWith(u8, parseDigit)) |digit| {
+                out += digit;
+                width += 1;
+                if (options.max_width) |max|
+                    if (width >= max) break; // stop when hit max
+                out *= options.base;
+            } else |err| {
+                if (options.min_width) |min|
+                    if (width < min) return err; // not long enough before fail!
+            }
+            return out;
+        }
+
+        fn parseDigit(p: *Parser) Parser.Error!I {
+            const c = try p.r.takeByte();
+            comptime assert(options.base <= std.math.maxInt(I));
+            return if (std.mem.findScalar(u8, options.digits, c)) |i|
+                @as(I, @intCast(i)) // max(i) == digits.len aka base, must fit in I
+            else
+                Parser.Error.NoMatchFound;
         }
     };
 }

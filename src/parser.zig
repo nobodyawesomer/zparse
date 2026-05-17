@@ -24,17 +24,17 @@ pub const Parser = struct {
 
     /// Indicates an expected match. Advances the parser head upon match.
     pub fn expect(self: *Parser, comptime val: anytype) Error!void {
-        const info = @typeInfo(val);
+        const info = @typeInfo(@TypeOf(val));
         switch (info) {
             .@"struct" => |s| {
                 inline for (s.fields) |field| {
                     try @call(.always_tail, expect, .{ self, @field(val, field.name) });
                 }
             },
-            .int => |i| if (i.bits == @bitSizeOf(u8)) {
+            .comptime_int => {
                 const char: u8 = @intCast(val);
                 if ((try self.r.peekByte()) != char) return Error.NoMatchFound;
-                // TODO
+                self.r.toss(1);
             },
             .pointer => |ptr| switch (ptr.size) {
                 .one => switch (@typeInfo(ptr.child)) {
@@ -57,16 +57,16 @@ pub const Parser = struct {
     ///
     /// Objects returned are tied to the lifetime of the Parser's underlying buffer. For an allocating version, see `captureAlloc`
     pub fn capture(self: *Parser, comptime T: anytype) Error!Capture(T) {
-        // const M = Matcher(T, undefined);
-        // return try M.parse(self);
-        return try @call(.always_inline, captureWith, .{ self, T, undefined });
+        const mark = self.save();
+        errdefer self.restore(mark);
+        return try Matcher(T).parse(self);
     }
 
     /// Extracts a zero-copy capture of a `T` from `self` using parse function `Fn`.
     ///
     /// `Fn` must be coercible to `MatcherFn(T)`. See `MatcherFn` for more info.
     pub fn captureWith(self: *Parser, comptime T: type, comptime Fn: anytype) Error!T {
-        const M = Matcher(T, @as(MatcherFn(T), Fn));
+        const M = MatcherWith(T, .from(Fn));
         const mark = self.save();
         errdefer self.restore(mark);
         return try M.parse(self);
@@ -141,11 +141,24 @@ pub fn Capture(comptime T: type) type {
     return Matcher(T).Result;
 }
 
-/// Adapter type for a `T` which already contains a findable `MatcherFn` for parsing itself.
+/// Adapter type for a `T` to achieve static dispatch from a single api.
+///
+/// Returns `T` itself if it is already a `Matcher`-compatible, or else searches using `MatcherFn(T).fromContainer`.
+/// A `Matcher(T)` has two guaranteed fields for usage:
+/// - a
 ///
 /// See `MatcherFn(T).fromContainer` for all declaration checks.
 pub fn Matcher(comptime T: type) type {
+    if (maybeCaptures(T)) |_| return T;
     return MatcherWith(T, .fromContainer(T));
+}
+
+/// Returns `T.Result` if `T` is a valid `Matcher`.
+pub fn maybeCaptures(comptime T: type) ?type {
+    const Result = if (@hasDecl(T, "Result") and @TypeOf(T.Result) == type) T.Result else return null;
+    const parseFn = if (@hasDecl(T, "parse")) @TypeOf(T.parse) else return null;
+    if (parseFn != fn (*Parser) ParseError!Result) return null;
+    return Result;
 }
 
 /// Adapter type for parsing an `Out` based on the provided `Fn`.
@@ -276,7 +289,7 @@ pub fn MatcherFn(comptime T: type) type {
 
         /// Attempts to create a `MatcherFn(T)` of type `tag` from a `Container`'s decl named `name`.
         pub fn fromDecl(comptime Container: type, comptime name: []const u8, comptime tag: @EnumLiteral()) ?Self {
-            return if (getDecl(Container, name, @FieldType(Self, @tagName(tag)))) |f|
+            return if (maybeHas(name, @FieldType(Self, @tagName(tag)), Container)) |f|
                 @unionInit(Self, @tagName(tag), &f)
             else
                 null;
@@ -384,17 +397,26 @@ pub fn readAny(r: *Reader, comptime T: type, expected: *T) ParseError![]u8 {
     };
 }
 
-fn unionCast(comptime Union: type, comptime Val: anytype) Union {
-    const T = @TypeOf(Val);
+fn unionCast(comptime Union: type, comptime val: anytype) Union {
+    const T = @TypeOf(val);
     inline for (@typeInfo(Union).@"union".fields) |field| {
-        if (T == field.type) return @unionInit(Union, field.name, @as(field.type, Val));
+        if (maybeAs(field.type, val)) |v| return @unionInit(Union, field.name, v);
+        if (maybeAs(field.type, &val)) |v| return @unionInit(Union, field.name, v);
     }
-    @compileError("cannot cast " ++ @typeName(T) ++ " to type " ++ @typeName(Union));
+    @compileError("cannot cast '" ++ @typeName(T) ++ "' to type '" ++ @typeName(Union) ++ "'");
 }
 
-fn getDecl(comptime C: type, comptime name: []const u8, comptime Sig: type) ?Sig {
-    if (!@hasDecl(C, name)) return null;
-    const field = @field(C, name);
-    if (@TypeOf(field) != Sig) return null;
-    return @as(Sig, field);
+fn maybeHas(comptime name: []const u8, comptime Sig: type, comptime val: anytype) ?Sig {
+    const info = @typeInfo(val);
+    switch (info) {
+        .@"struct", .@"enum", .@"opaque" => return if (@hasDecl(val, name)) maybeAs(Sig, @field(val, name)) else null,
+        else => {
+            @compileLog("testing if [ " ++ name ++ ": " ++ @typeName(Sig) ++ " ] within " ++ @typeName(val));
+            return maybeHas(name, Sig, @TypeOf(val));
+        },
+    }
+}
+
+fn maybeAs(comptime Sig: type, comptime val: anytype) ?Sig {
+    return if (@TypeOf(val) == Sig) @as(Sig, val) else null;
 }

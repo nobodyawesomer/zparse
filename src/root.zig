@@ -48,6 +48,7 @@ pub const Quantifier = struct {
 // }
 
 test "manual parse" {
+    const alloc = std.testing.allocator;
     const Rgb = struct {
         r: u8,
         g: u8,
@@ -55,38 +56,41 @@ test "manual parse" {
 
         const Self = @This();
         pub fn parse(p: *Parser) parser.ParseError!Self {
-            const out: Self = undefined;
-            try p.choice(.{
-                parseShort,
-                parseLong,
-            });
+            var out: Self = undefined;
+            // try p.choice(.{
+            //     parseShort,
+            //     parseLong,
+            // });
+            out = try parseLong(p);
             return out;
         }
-        pub fn parseShort(p: *Parser) parser.Error!Self {
-            const out: Self = undefined;
+        pub fn parseShort(p: *Parser) parser.ParseError!Self {
+            var out: Self = undefined;
             try p.expect('#');
-            out.r = p.capture(Int(u8, .hexWidth(1)));
-            out.g = p.capture(Int(u8, .hexWidth(1)));
-            out.b = p.capture(Int(u8, .hexWidth(1)));
+            out.r = try p.capture(Int(u8, .hexWidth(1)));
+            out.g = try p.capture(Int(u8, .hexWidth(1)));
+            out.b = try p.capture(Int(u8, .hexWidth(1)));
             return out;
         }
-        pub fn parseLong(p: *Parser) parser.Error!Self {
-            const out: Self = undefined;
+        pub fn parseLong(p: *Parser) parser.ParseError!Self {
+            var out: Self = undefined;
             try p.expect('#');
-            out.r = p.capture(Int(u8, .hexWidth(2)));
-            out.g = p.capture(Int(u8, .hexWidth(2)));
-            out.b = p.capture(Int(u8, .hexWidth(2)));
+            out.r = try p.capture(Int(u8, .hexWidth(2)));
+            out.g = try p.capture(Int(u8, .hexWidth(2)));
+            out.b = try p.capture(Int(u8, .hexWidth(2)));
             return out;
         }
     };
 
     const expected: Rgb = .{ .r = 0x10, .g = 0x20, .b = 0x30 };
-    const buf = try std.fmt.allocPrint(std.testing.allocator, "#{[r]x:2}{[g]x:2}{[b]x:2}", expected);
+    const buf = try std.fmt.allocPrint(alloc, "#{[r]x:2}{[g]x:2}{[b]x:2}", expected);
+    defer alloc.free(buf);
 
     try std.testing.expectEqualSlices(u8, "#102030", buf);
 
     var p: Parser = .from(buf);
-    const actual: Rgb = p.capture(Rgb);
+    // const actual: Rgb = p.capture(Rgb);
+    const actual: Rgb = try p.captureWith(Rgb, &Rgb.parse);
 
     try std.testing.expectEqualDeep(expected, actual);
 }
