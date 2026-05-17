@@ -1,9 +1,11 @@
+//! Parser primitives based on ascii characters
+
 const std = @import("std");
 const Reader = std.Io.Reader;
 const assert = std.debug.assert;
 
 const format = @import("format.zig");
-const ParseError = @import("parser.zig").Error;
+const Parser = @import("parser.zig").Parser;
 
 /// Generate a Parser based on a certain format-string. Parses to `[]u8`.
 pub fn Chars(comptime fmt: []const u8) type {
@@ -14,8 +16,60 @@ pub fn Chars(comptime fmt: []const u8) type {
         pub fn bytes(self: Self) []u8 {
             return self.value;
         }
-        pub fn parse(r: *Reader) ParseError!Self {
+        pub fn parse(r: *Reader) Parser.Error!Self {
             return .{ .value = try format.readFmt(r, fmt, .{}) };
+        }
+    };
+}
+
+pub const IntOptions = struct {
+    base: usize = 10,
+    digits: []const u8 = "0123456789",
+    min_width: ?usize = null,
+    max_width: ?usize = null,
+
+    pub const default: IntOptions = .{};
+    pub const hex: IntOptions = .{
+        .base = 16,
+        .digits = "0123456789abcdef",
+    };
+    pub const hex_upper: IntOptions = .{
+        .base = 16,
+        .digits = "0123456789ABCDEF",
+    };
+
+    pub fn width(comptime N: usize) IntOptions {
+        return .default
+            .set(.min_width, N)
+            .set(.max_width, N);
+    }
+
+    pub fn hexWidth(comptime N: usize) IntOptions {
+        return .hex
+            .set(.min_width, N)
+            .set(.max_width, N);
+    }
+
+    fn set(comptime self: IntOptions, opt: @EnumLiteral(), val: anytype) IntOptions {
+        comptime @field(self, @tagName(opt)) = val;
+        return self;
+    }
+};
+
+pub fn Int(comptime I: type, comptime options: IntOptions) type {
+    const int = switch (@typeInfo(I)) {
+        .int => |i| i,
+        else => @compileError("I must be an int"),
+    };
+    comptime assert(int.signedness == .unsigned); // NOT YET IMPLEMENTED
+
+    comptime assert(options.digits.len == options.base);
+    return struct {
+        pub fn parse(p: *Parser) Parser.Error!I {
+            // TODO implement atoi/strtol
+            // while (p.expect())
+            _ = p;
+            @panic("unimplemented!");
         }
     };
 }

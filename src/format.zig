@@ -3,7 +3,7 @@ const Reader = std.Io.Reader;
 const assert = std.debug.assert;
 
 const prs = @import("parser.zig");
-const ParseError = prs.Error;
+const ParseError = prs.ParseError;
 const Quantifier = @import("root.zig").Quantifier;
 
 pub const Placeholder = struct {
@@ -104,7 +104,8 @@ pub fn readFmt(r: *Reader, comptime fmt: []const u8, args: anytype) ParseError![
 
         // Read in to match literal
         if (literal.len != 0) {
-            _ = try prs.readExact(r, literal);
+            // TODO allow for inf whitespace
+            _ = try prs.readExact(r, literal); // <-- READ
             literal = "";
         }
 
@@ -132,23 +133,23 @@ pub fn readFmt(r: *Reader, comptime fmt: []const u8, args: anytype) ParseError![
         i += 1;
 
         const placeholder_array = fmt[fmt_begin..fmt_end].*;
-        const placeholder = comptime std.fmt.Placeholder.parse(&placeholder_array); // TODO replace
+        const placeholder = comptime Placeholder.parse(&placeholder_array);
         const arg_pos = comptime switch (placeholder.arg) {
-            .none => null,
+            .none => null, // TODO send to "discard" arg
             .number => |pos| pos,
             .named => |arg_name| std.meta.fieldIndex(ArgsType, arg_name) orelse
                 @compileError("no argument with name '" ++ arg_name ++ "'"),
         };
 
-        const arg_to_print = comptime arg_state.nextArg(arg_pos) orelse
+        const arg_to_read = comptime arg_state.nextArg(arg_pos) orelse
             @compileError("too few arguments");
 
         _ = try readValue(
             r,
             placeholder,
-            @field(args, fields_info[arg_to_print].name),
+            @field(args, fields_info[arg_to_read].name),
             std.options.fmt_max_depth,
-        );
+        ); // <-- READ
     }
 
     if (comptime arg_state.hasUnusedArgs()) {

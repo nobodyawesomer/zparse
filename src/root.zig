@@ -1,9 +1,17 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
+// Export Modules
 pub const parser = @import("parser.zig");
 pub const format = @import("format.zig");
 pub const characters = @import("characters.zig");
+
+// Export Types
+pub const Parser = parser.Parser;
+pub const Matcher = parser.Matcher;
+pub const MatcherWith = parser.MatcherWith;
+pub const Chars = characters.Chars;
+pub const Int = characters.Int;
 
 pub const Quantifier = struct {
     min: usize = 1,
@@ -22,31 +30,63 @@ pub const Quantifier = struct {
     pub const many: Quantifier = .{ .min = 0, .max = null, .greedy = true }; // regex *
 };
 
-pub fn ParserFmt(comptime T: type, comptime fmt: []const u8) type {
-    return struct {
-        value: T,
+// test "basic usage with fmt" {
+//     const Ident = Chars("{alpha}{word:+}");
+//     const Tag = struct {
+//         name: Ident,
+//         inner: []u8,
+
+//         pub const parse = MatcherWith(@This(), .fmt("<{[name]f}>{[inner]s}</{[name]f}>")).parse;
+//     };
+
+//     const string = "<div>hello123</div>";
+//     var p: Parser = .from(string);
+//     const tag = try Tag.parse(&p);
+
+//     try std.testing.expectEqualSlices(u8, "div", tag.name.value);
+//     try std.testing.expectEqualSlices(u8, "hello123", tag.inner);
+// }
+
+test "manual parse" {
+    const Rgb = struct {
+        r: u8,
+        g: u8,
+        b: u8,
+
         const Self = @This();
-        pub fn parse(r: *std.Io.Reader) parser.Error!Self {
-            var out: T = undefined;
-            _ = try format.readFmt(r, fmt, &out);
-            return .{ .value = out };
+        pub fn parse(p: *Parser) parser.ParseError!Self {
+            const out: Self = undefined;
+            try p.choice(.{
+                parseShort,
+                parseLong,
+            });
+            return out;
+        }
+        pub fn parseShort(p: *Parser) parser.Error!Self {
+            const out: Self = undefined;
+            try p.expect('#');
+            out.r = p.capture(Int(u8, .hexWidth(1)));
+            out.g = p.capture(Int(u8, .hexWidth(1)));
+            out.b = p.capture(Int(u8, .hexWidth(1)));
+            return out;
+        }
+        pub fn parseLong(p: *Parser) parser.Error!Self {
+            const out: Self = undefined;
+            try p.expect('#');
+            out.r = p.capture(Int(u8, .hexWidth(2)));
+            out.g = p.capture(Int(u8, .hexWidth(2)));
+            out.b = p.capture(Int(u8, .hexWidth(2)));
+            return out;
         }
     };
-}
 
-test "basic usage" {
-    const Chars = characters.Chars;
-    const Ident = Chars("{alpha}{word:+}");
-    const Tag = struct {
-        name: Ident,
-        inner: []u8,
+    const expected: Rgb = .{ .r = 0x10, .g = 0x20, .b = 0x30 };
+    const buf = try std.fmt.allocPrint(std.testing.allocator, "#{[r]x:2}{[g]x:2}{[b]x:2}", expected);
 
-        pub const parse = ParserFmt(@This(), "<{[name]f}>{[inner]s}</{[name]f}>").parse;
-    };
+    try std.testing.expectEqualSlices(u8, "#102030", buf);
 
-    const string = "<div>hello123</div>";
-    const tag = try Tag.parse(.fixed(string));
+    var p: Parser = .from(buf);
+    const actual: Rgb = p.capture(Rgb);
 
-    std.testing.expectEqualSlices(u8, "div", tag.value.name.value);
-    std.testing.expectEqualSlices(u8, "hello123", tag.value.inner);
+    try std.testing.expectEqualDeep(expected, actual);
 }
