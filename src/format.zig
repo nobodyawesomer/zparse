@@ -2,7 +2,7 @@ const std = @import("std");
 const Reader = std.Io.Reader;
 const assert = std.debug.assert;
 
-const prs = @import("parser.zig");
+const prs = @import("parsing.zig");
 const ParseError = prs.ParseError;
 const Quantifier = @import("root.zig").Quantifier;
 

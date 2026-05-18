@@ -5,7 +5,7 @@ const Reader = std.Io.Reader;
 const assert = std.debug.assert;
 
 const format = @import("format.zig");
-const Parser = @import("parser.zig").Parser;
+const Parser = @import("parsing.zig").Parser;
 
 /// Generate a Parser based on a certain format-string. Parses to `[]u8`.
 pub fn Chars(comptime fmt: []const u8) type {

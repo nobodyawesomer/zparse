@@ -2,14 +2,14 @@ const std = @import("std");
 const assert = std.debug.assert;
 
 // Export Modules
-pub const parser = @import("parser.zig");
+pub const parsing = @import("parsing.zig");
 pub const format = @import("format.zig");
 pub const characters = @import("characters.zig");
 
 // Export Types
-pub const Parser = parser.Parser;
-pub const Matcher = parser.Matcher;
-pub const MatcherWith = parser.MatcherWith;
+pub const Parser = parsing.Parser;
+pub const Matcher = parsing.Matcher;
+pub const MatcherWith = parsing.MatcherWith;
 pub const Chars = characters.Chars;
 pub const Int = characters.Int;
 
@@ -55,7 +55,7 @@ test "manual parse" {
         b: u8,
 
         const Self = @This();
-        pub fn parse(p: *Parser) parser.ParseError!Self {
+        pub fn parse(p: *Parser) parsing.ParseError!Self {
             var out: Self = undefined;
             // try p.choice(.{
             //     parseShort,
@@ -64,7 +64,7 @@ test "manual parse" {
             out = try parseLong(p);
             return out;
         }
-        pub fn parseShort(p: *Parser) parser.ParseError!Self {
+        pub fn parseShort(p: *Parser) parsing.ParseError!Self {
             var out: Self = undefined;
             try p.expect('#');
             out.r = try p.capture(Int(u8, .hexWidth(1)));
@@ -72,7 +72,7 @@ test "manual parse" {
             out.b = try p.capture(Int(u8, .hexWidth(1)));
             return out;
         }
-        pub fn parseLong(p: *Parser) parser.ParseError!Self {
+        pub fn parseLong(p: *Parser) parsing.ParseError!Self {
             var out: Self = undefined;
             try p.expect('#');
             out.r = try p.capture(Int(u8, .hexWidth(2)));

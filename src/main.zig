@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 
-const zig_parser = @import("zig_parser");
+const zparse = @import("zparse");
 
 pub fn main(init: std.process.Init) !void {
     // Prints to stderr, unbuffered, ignoring potential errors.
