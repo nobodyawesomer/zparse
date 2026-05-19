@@ -67,18 +67,18 @@ pub fn Int(comptime I: type, comptime options: IntOptions) type {
     comptime assert(int.signedness == .unsigned); // NOT YET IMPLEMENTED
 
     comptime assert(options.digits.len == options.base);
+    const max_width = options.max_width orelse
+        std.math.log(usize, options.base, std.math.maxInt(I) + 1); // do we just clamp max_width?
+    comptime assert(std.math.pow(usize, options.base, max_width) - 1 <= std.math.maxInt(I)); // width not representable in I!
     return struct {
         pub const Result = I;
         pub fn parse(p: *Parser) Parser.Error!I {
             var out: I = 0;
             var width: usize = 0; // num digits parsed
-            comptime if (options.max_width) |max_width|
-                assert(std.math.maxInt(I) <= std.math.pow(usize, options.base, max_width));
             while (p.captureWith(u8, parseDigit)) |digit| {
                 out += digit;
                 width += 1;
-                if (options.max_width) |max|
-                    if (width >= max) break; // stop when hit max
+                if (width >= max_width) break; // stop when hit max
                 out *= options.base;
             } else |err| {
                 if (options.min_width) |min|

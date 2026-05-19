@@ -56,13 +56,13 @@ test "manual parse" {
 
         const Self = @This();
         pub fn parse(p: *Parser) parsing.ParseError!Self {
-            var out: Self = undefined;
             // try p.choice(.{
             //     parseShort,
             //     parseLong,
             // });
-            out = try parseLong(p);
-            return out;
+            return if (p.captureWith(Self, parseLong)) |ok| ok // chain
+            else |_| if (p.captureWith(Self, parseShort)) |ok| ok // chain
+            else |e| e;
         }
         pub fn parseShort(p: *Parser) parsing.ParseError!Self {
             var out: Self = undefined;
@@ -82,15 +82,30 @@ test "manual parse" {
         }
     };
 
-    const expected: Rgb = .{ .r = 0x10, .g = 0x20, .b = 0x30 };
-    const buf = try std.fmt.allocPrint(alloc, "#{[r]x:2}{[g]x:2}{[b]x:2}", expected);
-    defer alloc.free(buf);
+    { // test 2 digits
+        const expected: Rgb = .{ .r = 0x10, .g = 0x20, .b = 0x30 };
+        const buf = try std.fmt.allocPrint(alloc, "#{[r]x:2}{[g]x:2}{[b]x:2}", expected);
+        defer alloc.free(buf);
+        try std.testing.expectEqualSlices(u8, "#102030", buf); // sanity: expected is good
 
-    try std.testing.expectEqualSlices(u8, "#102030", buf);
+        var p: Parser = .from(buf);
+        // const actual: Rgb = try p.capture(Rgb); // failing rn, FIXME
+        const actual: Rgb = try p.captureWith(Rgb, &Rgb.parse);
 
-    var p: Parser = .from(buf);
-    // const actual: Rgb = p.capture(Rgb);
-    const actual: Rgb = try p.captureWith(Rgb, &Rgb.parse);
+        try std.testing.expectEqualDeep(expected, actual);
+    }
 
-    try std.testing.expectEqualDeep(expected, actual);
+    {
+        const expected: Rgb = .{ .r = 0xa, .g = 0xb, .b = 0xc };
+        const buf = try std.fmt.allocPrint(alloc, "#{[r]x:1}{[g]x:1}{[b]x:1}", expected);
+        defer alloc.free(buf);
+
+        try std.testing.expectEqualSlices(u8, "#abc", buf); // sanity: expected is good
+
+        var p: Parser = .from(buf);
+        // const actual: Rgb = try p.capture(Rgb); // failing rn, FIXME
+        const actual: Rgb = try p.captureWith(Rgb, &Rgb.parse);
+
+        try std.testing.expectEqualDeep(expected, actual);
+    }
 }

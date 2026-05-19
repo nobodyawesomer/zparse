@@ -98,6 +98,14 @@ pub const Parser = struct {
         return try M.parseAlloc(self, alloc);
     }
 
+    // TODO design... how to determine return type? input type? "captureChoice"?
+    // or fold this into parsing as a straight union?
+    pub fn choice(self: *Parser, comptime val: anytype) Error!void {
+        _ = self;
+        _ = val;
+        @panic("todo");
+    }
+
     /// Save the position before any sequence of fallible parsing operations.
     ///
     /// Usage:
