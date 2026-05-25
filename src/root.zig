@@ -5,6 +5,7 @@ const assert = std.debug.assert;
 pub const parsing = @import("parsing.zig");
 pub const format = @import("format.zig");
 pub const characters = @import("characters.zig");
+pub const streams = @import("streams.zig");
 
 // Export Types
 pub const Parser = parsing.Parser;
@@ -12,6 +13,7 @@ pub const Matcher = parsing.Matcher;
 pub const MatcherWith = parsing.MatcherWith;
 pub const Chars = characters.Chars;
 pub const Int = characters.Int;
+pub const Stream = streams.Stream;
 
 pub const Quantifier = struct {
     min: usize = 1,

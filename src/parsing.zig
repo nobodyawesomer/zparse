@@ -4,6 +4,7 @@ const assert = std.debug.assert;
 
 const characters = @import("characters.zig");
 const formating = @import("format.zig");
+const Stream = @import("streams.zig").Stream;
 const Quantifier = @import("root.zig").Quantifier;
 
 pub const ParseError = Reader.Error || std.mem.Allocator.Error || error{
@@ -57,24 +58,38 @@ pub const Parser = struct {
     ///
     /// Objects returned are tied to the lifetime of the Parser's underlying buffer. For an allocating version, see `captureAlloc`
     pub fn capture(self: *Parser, comptime T: anytype) Error!Capture(T) {
-        const mark = self.save();
-        errdefer self.restore(mark);
-        return try Matcher(T).parse(self);
+        return try self.captureWith(T, T);
     }
 
     /// Extracts a zero-copy capture of a `T` from `self` using parse function `Fn`.
     ///
-    /// `Fn` must be coercible to `MatcherFn(T)`. See `MatcherFn` for more info.
+    /// `Fn` should be a parsing function, with a signature such as `fn (*Parser) Error!T`.
     pub fn captureWith(self: *Parser, comptime T: type, comptime Fn: anytype) Error!T {
-        const M = MatcherWith(T, .from(Fn));
+        const Pat = Pattern(Fn);
+        comptime assert(Pat.Out == T);
+
         const mark = self.save();
         errdefer self.restore(mark);
-        return try M.parse(self);
+        return try Pat.consume(self);
     }
 
-    pub fn capturePred(self: *Parser, pred: *const fn (u8) bool) Error![]u8 {
-        const M = Matcher([]u8, .from(pred));
-        return try M.parse(self);
+    /// Capture into `val` of type `T` from `self` using a parseInto function `Fn`.
+    ///
+    /// `Fn` should have signature `fn (*Parser, *T) Error!void`.
+    pub fn captureIntoWith(self: *Parser, comptime T: type, comptime Fn: anytype, val: *T) Error!void {
+        const mark = self.save();
+        errdefer self.restore(mark);
+        return switch (@TypeOf(Fn)) { // static dispatch!
+            fn (*Parser, *T) Error!void => try @call(.auto, Fn, .{ self, val }),
+            fn (*Reader, *T) Error!void => try @call(.auto, Fn, .{ &self.r, val }),
+            *const fn (*Parser, *T) Error!void => try @call(.auto, Fn, .{ self, val }),
+            *const fn (*Reader, *T) Error!void => try @call(.auto, Fn, .{ &self.r, val }),
+            else => @compileError("Fn type " ++ @typeName(Fn) ++ " is not a valid pattern for " ++ @typeName(T)),
+        };
+    }
+
+    pub fn takeWhile(self: *Parser, pred: *const fn (u8) bool) Error![]u8 {
+        return try readPred(&self.r, pred);
     }
 
     /// Creates an owned capture from the Parser. `Match` must be a type with a `parseAlloc` function.
@@ -146,7 +161,51 @@ pub fn Span(comptime T: type) type {
 ///
 ///  See `Matcher` and `MatcherFn` for more info.
 pub fn Capture(comptime T: type) type {
-    return Matcher(T).Result;
+    return Pattern(T).Out;
+}
+
+/// Adapter type for statically dispatching the `parse` function of any compatible `T`.
+pub fn Pattern(comptime T: anytype) type {
+    const Fn, const Output = if (getReturnTy(T)) |R| .{ T, R } else blk: {
+        const parseDecl = findAnyDecl(T, .{
+            "parse",
+            "deserialize",
+            "read",
+        }) orelse break :blk null;
+        const Fn = @field(T, parseDecl);
+        const R = getReturnTy(Fn) orelse break :blk null;
+        break :blk .{ Fn, R };
+    } orelse @compileError("type " ++ @typeName(T) ++ " is not Pattern-compatible. add a 'parse' function.");
+    // TODO handle *const fn.
+    // TODO handle predicates with takeWhile.
+    // TODO handle literals? no, use combinator...
+    // TODO handle unions? with readUnion?
+    return struct {
+        const Out: type = Output;
+        const Err: type = Parser.Error;
+
+        pub fn consume(p: *Parser) Err!Out {
+            return switch (@TypeOf(Fn)) { // static dispatch!
+                fn (*Parser) Err!T => try @call(.auto, Fn, .{p}),
+                fn (*Reader) Err!T => try @call(.auto, Fn, .{&p.r}),
+                *const fn (*Parser) Err!T => try @call(.auto, Fn, .{p}),
+                *const fn (*Reader) Err!T => try @call(.auto, Fn, .{&p.r}),
+                else => @compileError("Fn type " ++ @typeName(Fn) ++ " is not a valid pattern for " ++ @typeName(T)),
+            };
+        }
+
+        pub fn discard(p: *Parser) Err!void {
+            _ = try consume(p);
+        }
+
+        // pub fn match(buf: []u8) ?Out {}
+
+        pub fn matchInto(p: *Parser, stream: *Stream(Out)) Err!void {
+            var out = stream.reserve(1);
+            out[0] = try consume(p);
+            stream.commit(1);
+        }
+    };
 }
 
 /// Adapter type for a `T` to achieve static dispatch from a single api.
@@ -412,6 +471,36 @@ fn unionCast(comptime Union: type, comptime val: anytype) Union {
         if (maybeAs(field.type, &val)) |v| return @unionInit(Union, field.name, v);
     }
     @compileError("cannot cast '" ++ @typeName(T) ++ "' to type '" ++ @typeName(Union) ++ "'");
+}
+
+fn findAnyDecl(comptime Container: type, comptime search: []const []const u8) ?[]const u8 {
+    // const info = @typeInfo(Container);
+    const decls = std.meta.declarations(Container);
+    for (search) |want|
+        for (decls) |have|
+            if (want == have.name)
+                return comptime want;
+    return null;
+}
+
+fn hasAnyFn(comptime Sig: type, comptime Container: type, comptime allowed_names: [][]const u8) ?Sig {
+    for (allowed_names) |name| {
+        if (maybeHas(name, Sig, Container)) |sig| return sig;
+    }
+    return null;
+}
+
+fn getReturnTy(comptime Sig: type) ?type {
+    const info = @typeInfo(Sig);
+    return switch (info) {
+        .@"fn" => |func| if (func.return_type) |R| switch (@typeInfo(R)) {
+            .error_union => |eu| eu.payload,
+            else => R,
+        } else void,
+        .pointer => |ptr| getReturnTy(ptr.child),
+        else => null,
+        // @compileError("type " ++ @typeName(Sig) ++ " is not a function"),
+    };
 }
 
 fn maybeHas(comptime name: []const u8, comptime Sig: type, comptime val: anytype) ?Sig {
